@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HTML → EPS Illustrator 10</title>
+<style>
+:root{--bg:#0b1020;--card:#141b30;--c:#e6edf7;--m:#8da0bd;--a:#34d399;--l:#26304d}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:var(--bg);color:var(--c);font:14px/1.5 system-ui,sans-serif}
+h1{font-size:22px;margin:0 0 4px}p.s{color:var(--m);margin:0 0 16px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:800px){.g{grid-template-columns:1fr}}
+.c{background:var(--card);border:1px solid var(--l);border-radius:12px;padding:14px}
+textarea{width:100%;height:220px;background:#0b1224;color:var(--c);border:1px solid var(--l);border-radius:8px;padding:10px;font:12px monospace;resize:vertical}
+.r{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:10px 0}
+button,select,input[type=text]{background:#0b1224;color:var(--c);border:1px solid var(--l);border-radius:8px;padding:8px 12px;font:inherit}
+button.p{background:linear-gradient(135deg,#10b981,#06b6d4);border:0;color:#04201a;font-weight:700;cursor:pointer}
+button:disabled{opacity:.4;cursor:not-allowed}
+.pv{background:repeating-conic-gradient(#222b45 0 25%,#1a2238 0 50%) 0 0/16px 16px;border-radius:8px;padding:8px;overflow:auto}
+.pv svg,.pv canvas{max-width:100%;height:auto;display:block}h3{margin:0 0 8px;font-size:13px;color:var(--m);font-weight:600}
+#log{white-space:pre-wrap;font:12px monospace;color:var(--m);max-height:200px;overflow:auto}.ok{color:var(--a)}
+</style></head><body>
+<h1>HTML → EPS Illustrator 10</h1>
+<p class="s">Tempel kode HTML/SVG (atau pilih file). Semua proses di browser, tidak ada yang di-upload.</p>
+<div class="c">
+<textarea id="src" placeholder="Tempel HTML yang berisi &lt;svg&gt;…&lt;/svg&gt; di sini"></textarea>
+<div class="r">
+<input type="file" id="file" accept=".html,.htm,.svg,.txt">
+<label>Nama file <input type="text" id="nm" placeholder="otomatis dari METADATA"></label>
+<label>Font teks (opsional, .ttf) <input type="file" id="ff" accept=".ttf,.ttc"></label>
+<label>Preview EPS (ribu piksel, 0 = mati) <input type="number" id="pv" value="300" min="0" style="width:80px"></label>
+<label>Lebar EPS (px) <input type="number" id="ow" value="4000" min="100" style="width:90px"></label>
+<label>Langkah gradien <select id="stp"><option>32</option><option selected>64</option><option>128</option></select></label>
+<label><input type="checkbox" id="fx" checked> Konversi shadow/glow ke vektor</label>
+</div>
+<div class="r" style="flex-direction:column;align-items:stretch;gap:8px">
+<label>Judul <input type="text" id="ti" style="width:100%"></label>
+<label>Deskripsi <input type="text" id="ds" style="width:100%"></label>
+<label>Keywords (pisah koma) <textarea id="kw" style="height:70px"></textarea></label>
+<div class="r" style="margin:0"><label>Kategori Shutterstock 1 <input type="text" id="s1" style="width:120px"></label><label>2 <input type="text" id="s2" style="width:120px"></label><label>Kategori Adobe Stock (angka) <input type="number" id="ad" style="width:70px"></label></div>
+<label><input type="checkbox" id="xm" checked> Sematkan metadata (XMP + IPTC) ke file EPS (JPG selalu memuat metadata) — otomatis dibaca dari JSON METADATA, bisa diedit</label>
+</div>
+<div class="r"><label>Lebar JPG (px) <input type="number" id="jw" value="6000" min="100" style="width:90px"></label><button id="dj" disabled>Unduh JPG</button></div>
+<div class="r"><button class="p" id="go">Konversi</button><button id="dl" disabled>Unduh .eps</button><button id="dls" disabled>Unduh .svg (cadangan)</button><button id="css" disabled>CSV Shutterstock</button><button id="cad" disabled>CSV Adobe Stock</button></div>
+</div>
+<div class="g" style="margin-top:16px">
+<div class="c"><h3>ASLI (HTML)</h3><div class="pv" id="orig"></div></div>
+<div class="c"><h3>HASIL (render ulang dari data EPS)</h3><div class="pv"><canvas id="cv"></canvas></div></div>
+</div>
+<div class="c" style="margin-top:16px"><h3>LAPORAN</h3><div id="log">Belum ada konversi.</div></div>
+<script>
+const NS='http://www.w3.org/2000/svg',$=s=>document.querySelector(s),f=n=>String(+n.toFixed(3));
+const SKIP=/^(defs|clippath|mask|lineargradient|radialgradient|filter|style|title|desc|metadata|symbol|pattern|marker|script)$/;
+const rgb=s=>(String(s).match(/[\d.]+/g)||[0,0,0]).slice(0,3).map(Number);
+const T=(m,x,y)=>[m.a*x+m.c*y+m.e,m.b*x+m.d*y+m.f];
+const mapS=(S,m)=>S.map(p=>{const r=[p[0]];for(let i=1;i<p.length;i+=2)r.push(...T(m,p[i],p[i+1]));return r});
+const shift=(S,x,y)=>S.map(p=>[p[0],...p.slice(1).map((v,i)=>v+(i%2?y:x))]);
+const subs=S=>{const r=[];for(const p of S){if(p[0]==='M')r.push([]);if(r.length)r[r.length-1].push(p)}return r};
+const col=c=>c.map(v=>f(v/255)).join(' '),cssc=c=>`rgb(${c.map(Math.round)})`;
+let W,H,out,ctx,holder,svg,O,st,eps='',fname='artwork';
+let EO=false,PM=null,PO=1,K=1,svgOut=[],cid=0,svgText='';const CTM=e=>{const m=DOMMatrix.fromMatrix(e.getCTM());return PM?PM.multiply(m):m};
+const xy=(x,y)=>f(x*K)+' '+f((H-y)*K);
+
+/* ---------- path parsing ---------- */
+function arc(S,x1,y1,rx,ry,phi,fa,fs,x2,y2){
+ if(!rx||!ry){S.push(['L',x2,y2]);return}
+ rx=Math.abs(rx);ry=Math.abs(ry);const p=phi*Math.PI/180,c=Math.cos(p),s=Math.sin(p);
+ const dx=(x1-x2)/2,dy=(y1-y2)/2,xp=c*dx+s*dy,yp=-s*dx+c*dy,L=xp*xp/rx/rx+yp*yp/ry/ry;
+ if(L>1){rx*=Math.sqrt(L);ry*=Math.sqrt(L)}
+ const q=Math.sqrt(Math.max(0,(rx*rx*ry*ry-rx*rx*yp*yp-ry*ry*xp*xp)/(rx*rx*yp*yp+ry*ry*xp*xp)))*(fa===fs?-1:1);
+ const cxp=q*rx*yp/ry,cyp=-q*ry*xp/rx,cx=c*cxp-s*cyp+(x1+x2)/2,cy=s*cxp+c*cyp+(y1+y2)/2;
+ const an=(ux,uy,vx,vy)=>Math.atan2(ux*vy-uy*vx,ux*vx+uy*vy);
+ const t1=an(1,0,(xp-cxp)/rx,(yp-cyp)/ry);let dt=an((xp-cxp)/rx,(yp-cyp)/ry,(-xp-cxp)/rx,(-yp-cyp)/ry);
+ if(!fs&&dt>0)dt-=2*Math.PI;if(fs&&dt<0)dt+=2*Math.PI;
+ const n=Math.max(1,Math.ceil(Math.abs(dt)/(Math.PI/2)-1e-9)),d=dt/n,k=4/3*Math.tan(d/4);
+ const P=t=>[cx+c*rx*Math.cos(t)-s*ry*Math.sin(t),cy+s*rx*Math.cos(t)+c*ry*Math.sin(t)],
+ D=t=>[-c*rx*Math.sin(t)-s*ry*Math.cos(t),-s*rx*Math.sin(t)+c*ry*Math.cos(t)];
+ for(let i=0;i<n;i++){const a=t1+i*d,b=a+d,A=P(a),B=P(b),DA=D(a),DB=D(b);
+  S.push(['C',A[0]+k*DA[0],A[1]+k*DA[1],B[0]-k*DB[0],B[1]-k*DB[1],B[0],B[1]])}
+}
+function parseD(d){
+ const S=[],L=d.length,re=/[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;let i=0,cmd,x=0,y=0,sx=0,sy=0,px=0,py=0,pc='';
+ const ws=()=>{while(i<L&&(d[i]===' '||d[i]===','||d[i]==='\n'||d[i]==='\t'||d[i]==='\r'))i++};
+ const n=()=>{ws();re.lastIndex=i;const m=re.exec(d);if(!m)throw 0;i=re.lastIndex;return+m[0]};
+ const fl=()=>{ws();return d[i++]==='1'?1:0};
+ try{ws();
+ while(i<L){
+  if(/[a-zA-Z]/.test(d[i]))cmd=d[i++];else if(!cmd||cmd.toUpperCase()==='Z')break;
+  const r=cmd===cmd.toLowerCase(),C=cmd.toUpperCase(),ox=r?x:0,oy=r?y:0;
+  if(C==='Z'){S.push(['Z']);x=sx;y=sy;pc='z'}
+  else if(C==='M'){x=ox+n();y=oy+n();sx=x;sy=y;S.push(['M',x,y]);cmd=r?'l':'L';pc='m'}
+  else if(C==='L'){x=ox+n();y=oy+n();S.push(['L',x,y]);pc='l'}
+  else if(C==='H'){x=ox+n();S.push(['L',x,y]);pc='l'}
+  else if(C==='V'){y=oy+n();S.push(['L',x,y]);pc='l'}
+  else if(C==='C'||C==='S'){let x1,y1;
+   if(C==='C'){x1=ox+n();y1=oy+n()}else{x1=pc==='c'?2*x-px:x;y1=pc==='c'?2*y-py:y}
+   const x2=ox+n(),y2=oy+n(),ex=ox+n(),ey=oy+n();S.push(['C',x1,y1,x2,y2,ex,ey]);px=x2;py=y2;x=ex;y=ey;pc='c'}
+  else if(C==='Q'||C==='T'){let qx,qy;
+   if(C==='Q'){qx=ox+n();qy=oy+n()}else{qx=pc==='q'?2*x-px:x;qy=pc==='q'?2*y-py:y}
+   const ex=ox+n(),ey=oy+n();S.push(['C',x+2/3*(qx-x),y+2/3*(qy-y),ex+2/3*(qx-ex),ey+2/3*(qy-ey),ex,ey]);px=qx;py=qy;x=ex;y=ey;pc='q'}
+  else if(C==='A'){const rx=n(),ry=n(),ph=n(),fa=fl(),fs=fl(),ex=ox+n(),ey=oy+n();arc(S,x,y,rx,ry,ph,fa,fs,ex,ey);x=ex;y=ey;pc='a'}
+  else break;
+  ws()}}catch(e){st.warn.add('Data path tidak valid — sebagian path dipotong')}
+ return S}
+const circ=(cx,cy,rx,ry)=>`M${cx-rx} ${cy}A${rx} ${ry} 0 1 1 ${cx+rx} ${cy}A${rx} ${ry} 0 1 1 ${cx-rx} ${cy}Z`;
+function shapeD(e){const g=k=>+e.getAttribute(k)||0,t=e.tagName.toLowerCase();
+ if(t==='path')return e.getAttribute('d')||'';
+ if(t==='rect'){const x=g('x'),y=g('y'),w=g('width'),h=g('height');let rx=Math.min(g('rx')||g('ry'),w/2),ry=Math.min(g('ry')||g('rx'),h/2);
+  return rx?`M${x+rx} ${y}H${x+w-rx}A${rx} ${ry} 0 0 1 ${x+w} ${y+ry}V${y+h-ry}A${rx} ${ry} 0 0 1 ${x+w-rx} ${y+h}H${x+rx}A${rx} ${ry} 0 0 1 ${x} ${y+h-ry}V${y+ry}A${rx} ${ry} 0 0 1 ${x+rx} ${y}Z`:`M${x} ${y}H${x+w}V${y+h}H${x}Z`}
+ if(t==='circle')return circ(g('cx'),g('cy'),g('r'),g('r'));
+ if(t==='ellipse')return circ(g('cx'),g('cy'),g('rx'),g('ry'));
+ if(t==='line')return `M${g('x1')} ${g('y1')}L${g('x2')} ${g('y2')}`;
+ if(t==='polygon'||t==='polyline'){const p=(e.getAttribute('points')||'').trim().split(/[\s,]+/);let s='M'+p[0]+' '+p[1];for(let i=2;i<p.length;i+=2)s+='L'+p[i]+' '+p[i+1];return s+(t==='polygon'?'Z':'')}
+ return ''}
+
+/* ---------- emitter: tulis EPS + gambar ke canvas yang sama ---------- */
+function pth(sp){const cv=new Path2D(),b=[],dd=[],sv=(x,y)=>f(x*K)+' '+f(y*K);
+ for(const p of sp){
+  if(p[0]==='M'){cv.moveTo(p[1],p[2]);b.push(`${xy(p[1],p[2])} moveto`);dd.push('M'+sv(p[1],p[2]))}
+  else if(p[0]==='L'){cv.lineTo(p[1],p[2]);b.push(`${xy(p[1],p[2])} lineto`);dd.push('L'+sv(p[1],p[2]))}
+  else if(p[0]==='C'){cv.bezierCurveTo(...p.slice(1));b.push(`${xy(p[1],p[2])} ${xy(p[3],p[4])} ${xy(p[5],p[6])} curveto`);dd.push('C'+sv(p[1],p[2])+' '+sv(p[3],p[4])+' '+sv(p[5],p[6]))}
+  else{cv.closePath();dd.push('Z')}}
+ return{cv,b:b.join('\n'),d:dd.join('')}}
+function P(S,fill,stroke,sw=0,cap=0,join=0){
+ const sps=subs(S);if(!sps.length)return;
+ const cv=new Path2D(),bs=[],ds=[],eo=!!(EO&&fill);
+ for(const sp of sps){const r=pth(sp);cv.addPath(r.cv);bs.push(r.b+((fill||sp.some(p=>p[0]==='Z'))?'\nclosepath':''));ds.push(r.d)}
+ const sk=stroke?`${col(stroke)} setrgbcolor ${cap} setlinecap ${join} setlinejoin ${f(sw*K)} setlinewidth stroke`:'',fl=eo?'eofill':'fill';
+ out.push((fill?col(fill)+' setrgbcolor\n':'')+'newpath\n'+bs.join('\n')+'\n'+(fill&&stroke?`gsave ${fl} grestore\n`+sk:fill?fl:sk));
+ svgOut.push(`<path d="${ds.join('')}"${eo?' fill-rule="evenodd"':''} fill="${fill?cssc(fill):'none'}"${stroke?` stroke="${cssc(stroke)}" stroke-width="${f(sw*K)}" stroke-linecap="${['butt','round','square'][cap]}" stroke-linejoin="${['miter','round','bevel'][join]}"`:''}/>`);
+ if(fill){ctx.fillStyle=cssc(fill);ctx.fill(cv,eo?'evenodd':'nonzero')}
+ if(stroke){ctx.strokeStyle=cssc(stroke);ctx.lineWidth=sw;ctx.lineCap=['butt','round','square'][cap];ctx.lineJoin=['miter','round','bevel'][join];ctx.stroke(cv)}}
+function clipPush(S,eo){const cv=new Path2D(),bs=[],ds=[];
+ for(const sp of subs(S)){const r=pth(sp);cv.addPath(r.cv);bs.push(r.b+'\nclosepath');ds.push(r.d)}
+ out.push('gsave','newpath',bs.join('\n'),(eo?'eoclip':'clip')+' newpath');
+ svgOut.push(`<clipPath id="k${++cid}"><path d="${ds.join('')}"${eo?' clip-rule="evenodd"':''}/></clipPath><g clip-path="url(#k${cid})">`);
+ ctx.save();ctx.clip(cv,eo?'evenodd':'nonzero')}
+function clipPop(){out.push('grestore');svgOut.push('</g>');ctx.restore()}
+const bgAt=(x,y)=>{const d=ctx.getImageData(Math.max(0,Math.min(W-1,Math.round(x))),Math.max(0,Math.min(H-1,Math.round(y))),1,1).data,a=d[3]/255;return[0,1,2].map(i=>d[i]*a+255*(1-a))};
+const mix=(c,a,p,bg)=>{if(a>=.999)return c;st.op++;const b=bg||bgAt(p[0],p[1]);return c.map((v,i)=>b[i]+(v-b[i])*a)};
+
+/* ---------- stroke -> outline (untuk stroke bergradien) ---------- */
+function flat(sp){const q0=[];let cx,cy,closed=false;
+ for(const p of sp){
+  if(p[0]==='M'||p[0]==='L'){q0.push([p[1],p[2]]);cx=p[1];cy=p[2]}
+  else if(p[0]==='C'){for(let i=1;i<=16;i++){const t=i/16,u=1-t;q0.push([u*u*u*cx+3*u*u*t*p[1]+3*u*t*t*p[3]+t*t*t*p[5],u*u*u*cy+3*u*u*t*p[2]+3*u*t*t*p[4]+t*t*t*p[6]])}cx=p[5];cy=p[6]}
+  else closed=true}
+ const q=q0.filter((a,i)=>!i||Math.hypot(a[0]-q0[i-1][0],a[1]-q0[i-1][1])>1e-6);
+ if(closed&&q.length>2&&Math.hypot(q[0][0]-q[q.length-1][0],q[0][1]-q[q.length-1][1])<1e-6)q.pop();
+ return{q,closed}}
+function offs(q,closed,h){const n=q.length,L=[],R=[];
+ const sg=i=>{const a=q[i],b=q[(i+1)%n],dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1;return[-dy/l,dx/l]};
+ for(let i=0;i<n;i++){
+  const n1=closed?sg((i-1+n)%n):sg(i?i-1:0),n2=closed?sg(i):sg(i<n-1?i:n-2);
+  let nx=n1[0]+n2[0],ny=n1[1]+n2[1],l=Math.hypot(nx,ny);
+  if(l<1e-6){nx=n1[0];ny=n1[1]}else{nx/=l;ny/=l}
+  const d=h/Math.max(nx*n1[0]+ny*n1[1],.25);
+  L.push([q[i][0]+nx*d,q[i][1]+ny*d]);R.push([q[i][0]-nx*d,q[i][1]-ny*d])}
+ return{L,R}}
+function outline(sp,w,cap){const{q,closed}=flat(sp);if(q.length<2)return null;
+ const h=w/2,n=q.length,tg=(a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],l=Math.hypot(dx,dy)||1;return[dx/l,dy/l]};
+ const t0=tg(q[0],q[1]),t1=tg(q[n-2],q[n-1]);
+ if(!closed&&cap==='square'){q[0]=[q[0][0]-t0[0]*h,q[0][1]-t0[1]*h];q[n-1]=[q[n-1][0]+t1[0]*h,q[n-1][1]+t1[1]*h]}
+ const{L,R}=offs(q,closed,h),pts=[],cap2=(c,t,sgn)=>{const nl=[-t[1]*sgn,t[0]*sgn];for(let k=1;k<6;k++){const a=k*Math.PI/6;pts.push([c[0]+h*(Math.cos(a)*nl[0]+Math.sin(a)*t[0]*sgn),c[1]+h*(Math.cos(a)*nl[1]+Math.sin(a)*t[1]*sgn)])}};
+ if(closed){pts.push(...L,L[0],R[0]);for(let i=n-1;i>=0;i--)pts.push(R[i])}
+ else{pts.push(...L);if(cap==='round')cap2(q[n-1],t1,1);for(let i=n-1;i>=0;i--)pts.push(R[i]);if(cap==='round')cap2(q[0],t0,-1)}
+ return[['M',...pts[0]],...pts.slice(1).map(p=>['L',...p]),['Z']]}
+
+/* ---------- gradien -> langkah vektor ---------- */
+function stopsOf(g){const s=g.querySelectorAll('stop');
+ if(!s.length){const h=(g.getAttribute('href')||'').trim();return h?stopsOf(holder.querySelector(h)):[]}
+ return[...s].map(e=>{const o=e.getAttribute('offset')||'0',cs=getComputedStyle(e);return{o:Math.min(1,Math.max(0,o.endsWith('%')?parseFloat(o)/100:parseFloat(o))),c:rgb(cs.stopColor),a:+cs.stopOpacity}})}
+function at(S,t){if(t<=S[0].o)return S[0];for(let i=1;i<S.length;i++)if(t<=S[i].o){const a=S[i-1],b=S[i],u=b.o===a.o?1:(t-a.o)/(b.o-a.o);return{c:a.c.map((v,j)=>v+(b.c[j]-v)*u),a:a.a+(b.a-a.a)*u}}return S[S.length-1]}
+function gradFill(S,e,M,g,fo,ctr){
+ const stops=stopsOf(g);if(!stops.length)return;
+ const bb=e.getBBox(),obb=(g.getAttribute('gradientUnits')||'objectBoundingBox')==='objectBoundingBox',N=O.steps;
+ if(obb&&(!bb.width||!bb.height))return;
+ const Mq=obb?M.multiply(new DOMMatrix([bb.width,0,0,bb.height,bb.x,bb.y])):M;
+ if(g.getAttribute('gradientTransform'))st.warn.add('gradientTransform diabaikan');
+ const nv=(k,d)=>{const v=g.getAttribute(k);return v==null?d:v.endsWith('%')?parseFloat(v)/100:parseFloat(v)};
+ let pt=ctr,bgc=null;const cl=t=>{const s=at(stops,t),a=s.a*fo;if(a<.02)return null;bgc=bgc||bgAt(pt[0],pt[1]);return mix(s.c,a,pt,bgc)};
+ const paint=()=>{if(g.tagName==='linearGradient'){
+  const x1=nv('x1',0),y1=nv('y1',0),x2=nv('x2',1),y2=nv('y2',0),dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1;
+  const R=(obb?1.5:Math.hypot(bb.width,bb.height))/len+1,TT=R+2;
+  for(let k=0;k<N;k++){const c=cl((k+.5)/N);if(!c)continue;const t0=k?k/N:-TT;
+   const q=[[t0,-R],[TT,-R],[TT,R],[t0,R]].map(([t,s])=>T(Mq,x1+t*dx-s*dy,y1+t*dy+s*dx));
+   P([['M',...q[0]],['L',...q[1]],['L',...q[2]],['L',...q[3]],['Z']],c)}
+ }else{
+  const cx=nv('cx',.5),cy=nv('cy',.5),r=nv('r',.5),last=at(stops,1);
+  if(last.a*fo>=.02){bgc=bgc||bgAt(pt[0],pt[1]);P(S,mix(last.c,last.a*fo,pt,bgc))}
+  for(let k=0;k<N;k++){const c=cl(1-(k+.5)/N);if(!c)continue;const rr=r*(1-k/N);P(mapS(parseD(circ(cx,cy,rr,rr)),Mq),c)}}};
+ clipPush(S,EO);
+ if(fo<.999||stops.some(s=>s.a<.999)){const xs=S.flatMap(p=>p.slice(1).filter((v,i)=>!(i%2))),ys=S.flatMap(p=>p.slice(1).filter((v,i)=>i%2)),x0=Math.min(...xs)-2,x1=Math.max(...xs)+2,y0=Math.min(...ys),y1=Math.max(...ys),NB=12,h=(y1-y0)/NB;
+  for(let j=0;j<NB;j++){pt=[ctr[0],y0+(j+.5)*h];bgc=null;const a=y0+j*h-(j?1.5:2),b=y0+(j+1)*h+(j<NB-1?1.5:2);clipPush([['M',x0,a],['L',x1,a],['L',x1,b],['L',x0,b],['Z']]);paint();clipPop()}}
+ else paint();
+ clipPop()}
+
+/* ---------- efek (shadow / glow) -> lapisan vektor bertingkat ---------- */
+function findFx(e){for(let n=e;n&&n!==holder;n=n.parentNode){const m=(getComputedStyle(n).filter||'').match(/#([^"')]+)/);
+ if(!m)continue;const F=holder.querySelector('#'+m[1]);if(!F)return null;
+ const ds=F.querySelector('feDropShadow'),bl=F.querySelector('feGaussianBlur'),el=ds||bl;if(!el)return null;
+ const M=CTM(n),sc=Math.hypot(M.a,M.b),sd=+(el.getAttribute('stdDeviation')||2).toString().split(/[ ,]+/)[0];
+ if(!ds)return{std:sd,dx:0,dy:0,c:null,a:1,M,sc};
+ const cs=getComputedStyle(ds);return{std:sd,dx:+(ds.getAttribute('dx')||2),dy:+(ds.getAttribute('dy')||2),c:rgb(cs.floodColor),a:+cs.floodOpacity,M,sc}}
+ return null}
+function halo(S,fx,fillC,hasFill,sw,ctr){
+ const sg=fx.std*fx.sc,N=6,ox=fx.M.a*fx.dx+fx.M.c*fx.dy,oy=fx.M.b*fx.dx+fx.M.d*fx.dy,S2=shift(S,ox,oy),c=fx.c||fillC,p=[ctr[0]+ox,ctr[1]+oy];
+ const cov=d=>1/(1+Math.exp(1.7*d/sg));st.fx++;const bg=bgAt(p[0],p[1]);
+ for(let k=0;k<=N;k++){const d=2*sg*(1-k/N),dm=k<N?d-sg/N:-.5*sg*0,a=fx.a*(k<N?cov(Math.max(dm,0)):.8),w=(hasFill?0:sw)+2*d,col=mix(c,a,p,bg);
+  if(a<.01)continue;P(S2,hasFill?col:null,w>0?col:null,w,1,1)}}
+
+/* ---------- font TrueType -> outline (untuk <text>) ---------- */
+function parseTTF(buf){const v=new DataView(buf);let o0=0;if(v.getUint32(0)===0x74746366)o0=v.getUint32(12);
+ const nt=v.getUint16(o0+4),T={};for(let i=0;i<nt;i++){const e=o0+12+i*16;T[String.fromCharCode(v.getUint8(e),v.getUint8(e+1),v.getUint8(e+2),v.getUint8(e+3))]=v.getUint32(e+8)}
+ if(!T.glyf)throw new Error('font bukan TrueType (butuh .ttf)');
+ const upm=v.getUint16(T.head+18),lf=v.getInt16(T.head+50);let cm=null;
+ for(let i=0,n=v.getUint16(T.cmap+2);i<n;i++){const pid=v.getUint16(T.cmap+4+i*8),eid=v.getUint16(T.cmap+6+i*8),off=T.cmap+v.getUint32(T.cmap+8+i*8),fm=v.getUint16(off);
+  if((fm===4&&((pid===3&&eid===1)||pid===0))||(fm===12&&pid===3&&eid===10)){if(!cm||fm===12)cm={off,fm}}}
+ const gid=c=>{if(!cm)return 0;const o=cm.off;
+  if(cm.fm===4){const sc=v.getUint16(o+6)/2,en=o+14,stt=en+sc*2+2,dl=stt+sc*2,ro=dl+sc*2;
+   for(let i=0;i<sc;i++)if(c<=v.getUint16(en+i*2)){const st=v.getUint16(stt+i*2);if(c<st)return 0;const r=v.getUint16(ro+i*2);if(!r)return(c+v.getInt16(dl+i*2))&0xffff;const g=v.getUint16(ro+i*2+r+(c-st)*2);return g?(g+v.getInt16(dl+i*2))&0xffff:0}return 0}
+  for(let i=0,n=v.getUint32(o+12);i<n;i++){const g=o+16+i*12;if(c>=v.getUint32(g)&&c<=v.getUint32(g+4))return v.getUint32(g+8)+c-v.getUint32(g)}return 0};
+ let hb=null;const loca=i=>lf?v.getUint32(T.loca+i*4):v.getUint16(T.loca+i*2)*2;
+ function glyph(g,dp=0){const a=loca(g),b=loca(g+1);if(a===b)return[];let p=T.glyf+a;const nc=v.getInt16(p);if(dp===0)hb=[v.getInt16(p+2),v.getInt16(p+4),v.getInt16(p+6),v.getInt16(p+8)];p+=10;
+  if(nc<0){const out=[];let fl;do{fl=v.getUint16(p);const gi=v.getUint16(p+2);p+=4;let dx,dy;if(fl&1){dx=v.getInt16(p);dy=v.getInt16(p+2);p+=4}else{dx=v.getInt8(p);dy=v.getInt8(p+1);p+=2}
+    let A=1,B=0,C=0,D=1;if(fl&8){A=D=v.getInt16(p)/16384;p+=2}else if(fl&0x40){A=v.getInt16(p)/16384;D=v.getInt16(p+2)/16384;p+=4}else if(fl&0x80){A=v.getInt16(p)/16384;B=v.getInt16(p+2)/16384;C=v.getInt16(p+4)/16384;D=v.getInt16(p+6)/16384;p+=8}
+    if(dp<4&&(fl&2))for(const ct of glyph(gi,dp+1))out.push(ct.map(q=>({x:A*q.x+C*q.y+dx,y:B*q.x+D*q.y+dy,on:q.on})))}while(fl&0x20);return out}
+  const ends=[];for(let i=0;i<nc;i++){ends.push(v.getUint16(p));p+=2}
+  const np=nc?ends[nc-1]+1:0;p+=2+v.getUint16(p);const fls=[];
+  while(fls.length<np){const f=v.getUint8(p++);fls.push(f);if(f&8){let r=v.getUint8(p++);while(r--)fls.push(f)}}
+  const xs=[],ys=[];let x=0,y=0;
+  for(let i=0;i<np;i++){const f=fls[i];if(f&2){const d=v.getUint8(p++);x+=f&16?d:-d}else if(!(f&16)){x+=v.getInt16(p);p+=2}xs.push(x)}
+  for(let i=0;i<np;i++){const f=fls[i];if(f&4){const d=v.getUint8(p++);y+=f&32?d:-d}else if(!(f&32)){y+=v.getInt16(p);p+=2}ys.push(y)}
+  const cts=[];let s0=0;for(const e of ends){const c=[];for(let i=s0;i<=e;i++)c.push({x:xs[i],y:ys[i],on:!!(fls[i]&1)});cts.push(c);s0=e+1}return cts}
+ function segs(cts){const S=[];for(const c of cts){if(c.length<2)continue;let pts=c.slice(),si=pts.findIndex(q=>q.on);
+  if(si<0){pts=[{x:(pts[0].x+pts[pts.length-1].x)/2,y:(pts[0].y+pts[pts.length-1].y)/2,on:true},...pts];si=0}
+  pts=pts.slice(si).concat(pts.slice(0,si));const n=pts.length;S.push(['M',pts[0].x,pts[0].y]);let cx=pts[0].x,cy=pts[0].y,i=1;
+  while(i<=n){const q=pts[i%n];
+   if(q.on){S.push(['L',q.x,q.y]);cx=q.x;cy=q.y;i++}
+   else{const nx=pts[(i+1)%n];let ex,ey,ad;if(nx.on){ex=nx.x;ey=nx.y;ad=2}else{ex=(q.x+nx.x)/2;ey=(q.y+nx.y)/2;ad=1}
+    S.push(['C',cx+2/3*(q.x-cx),cy+2/3*(q.y-cy),ex+2/3*(q.x-ex),ey+2/3*(q.y-ey),ex,ey]);cx=ex;cy=ey;i+=ad}}
+  S.push(['Z'])}return S}
+ return{upm,outline:c=>{const cts=glyph(gid(c)),t=upm*.25+2;if(hb&&cts.some(ct=>ct.some(q=>q.x<hb[0]-t||q.x>hb[2]+t||q.y<hb[1]-t||q.y>hb[3]+t)))return null;return segs(cts)}}}
+const FONTS=new Map();let userFont=null,localList=null;
+async function fontFor(cs){const key=cs.fontFamily+'|'+cs.fontWeight;if(FONTS.has(key))return FONTS.get(key);let f=userFont;
+ if(!f){try{localList=localList||await queryLocalFonts()}catch(e){localList=[]}
+  const fams=cs.fontFamily.split(',').map(x=>x.trim().replace(/^["']|["']$/g,'').toLowerCase()),bold=+cs.fontWeight>=600||cs.fontWeight==='bold';
+  const pick=n=>{const c=localList.filter(x=>x.family.toLowerCase()===n);return c.length?(c.find(x=>bold?/bold|black|heavy/i.test(x.style):/^(regular|normal|book)$/i.test(x.style))||c[0]):null};
+  const gen={'sans-serif':['arial','segoe ui','helvetica','dejavu sans','liberation sans'],'system-ui':['segoe ui','arial'],serif:['times new roman','georgia'],monospace:['consolas','courier new']};
+  for(const n of fams){for(const m of gen[n]||[n]){const e=pick(m);if(e){try{f=parseTTF(await(await e.blob()).arrayBuffer());break}catch(er){}}}if(f)break}}
+ FONTS.set(key,f);return f}
+function textSegs(e,fn){const cs=getComputedStyle(e),txt=(e.textContent||'').replace(/\s+/g,' ').trim(),n=e.getNumberOfChars(),k=parseFloat(cs.fontSize)/fn.upm,S=[];
+ if(txt.length!==n)st.warn.add('Teks: spasi/karakter khusus mungkin bergeser');
+ for(let i=0;i<Math.min(n,txt.length);i++){const c=txt.charCodeAt(i);if(c===32)continue;const p=e.getStartPositionOfChar(i),r=e.getRotationOfChar(i)*Math.PI/180,cr=Math.cos(r),sr=Math.sin(r);
+  const gl=fn.outline(c);if(!gl){st.warn.add('Glyph rusak dilewati: '+txt[i]);continue}
+  for(const sg of gl){const o=[sg[0]];for(let j=1;j<sg.length;j+=2){const lx=sg[j]*k,ly=-sg[j+1]*k;o.push(p.x+lx*cr-ly*sr,p.y+lx*sr+ly*cr)}S.push(o)}}
+ return S}
+/* ---------- garis putus-putus -> potongan vektor ---------- */
+function dashParts(S,da,off,sc){const d=(da||'').match(/[\d.]+/g);if(!d||da==='none')return[S];let a=d.map(x=>+x*sc);if(a.length%2)a=a.concat(a);const tot=a.reduce((x,y)=>x+y,0);if(!(tot>0))return[S];
+ const out=[];for(const sp of subs(S)){const{q,closed}=flat(sp);if(closed)q.push(q[0]);
+  let i=0,rem=Math.max(a[0],1e-6),on=true,o=((off*sc)%tot+tot)%tot;
+  while(o>0){if(o>=rem){o-=rem;i=(i+1)%a.length;rem=Math.max(a[i],1e-6);on=!on}else{rem-=o;o=0}}
+  let cur=on?[['M',...q[0]]]:null;
+  for(let k=1;k<q.length;k++){const[x0,y0]=q[k-1],[x1,y1]=q[k],L=Math.hypot(x1-x0,y1-y0);let pos=0;
+   while(L-pos>rem){pos+=rem;const t=pos/L,px=x0+(x1-x0)*t,py=y0+(y1-y0)*t;
+    if(on){cur.push(['L',px,py]);out.push(cur);cur=null}else cur=[['M',px,py]];
+    on=!on;i=(i+1)%a.length;rem=Math.max(a[i],1e-6)}
+   rem-=L-pos;if(on&&cur)cur.push(['L',x1,y1])}
+  if(on&&cur)out.push(cur)}
+ return out}
+
+/* ---------- pattern -> ubin vektor ---------- */
+function patFill(S,e,M,pt,fo){
+ const obb=(pt.getAttribute('patternUnits')||'objectBoundingBox')==='objectBoundingBox',bb=e.getBBox(),nv=(k,d)=>{const v=pt.getAttribute(k);return v==null?d:v.endsWith('%')?parseFloat(v)/100:parseFloat(v)};
+ let x=nv('x',0),y=nv('y',0),w=nv('width',0),h=nv('height',0);
+ if(obb){x=bb.x+x*bb.width;y=bb.y+y*bb.height;w*=bb.width;h*=bb.height}
+ if(!(w>0&&h>0))return;
+ const tl=pt.patternTransform.baseVal,PT=tl.numberOfItems?DOMMatrix.fromMatrix(tl.consolidate().matrix):new DOMMatrix(),A=M.multiply(PT),Ai=A.inverse();
+ const vb=(pt.getAttribute('viewBox')||'').split(/[\s,]+/).map(Number),VB=vb.length===4?new DOMMatrix([w/vb[2],0,0,h/vb[3],-vb[0]*w/vb[2],-vb[1]*h/vb[3]]):new DOMMatrix();
+ let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+ for(const q of S)for(let i=1;i<q.length;i+=2){const r=Ai.transformPoint(new DOMPoint(q[i],q[i+1]));x0=Math.min(x0,r.x);x1=Math.max(x1,r.x);y0=Math.min(y0,r.y);y1=Math.max(y1,r.y)}
+ const i0=Math.floor((x0-x)/w),i1=Math.floor((x1-x)/w),j0=Math.floor((y0-y)/h),j1=Math.floor((y1-y)/h);
+ if((i1-i0+1)*(j1-j0+1)>6000){st.warn.add('Pattern terlalu rapat (>6000 ubin) — dilewati');return}
+ const oPM=PM,oPO=PO;clipPush(S,EO);
+ try{for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){PM=A.translate(x+i*w,y+j*h).multiply(VB);PO=oPO*fo;walk(pt)}}
+ finally{PM=oPM;PO=oPO;clipPop()}}
+
+/* ---------- elemen ---------- */
+function shape(e,t,cs){
+ if(cs.visibility==='hidden'||cs.visibility==='collapse')return;
+ let LS;if(t==='text'){const f0=FONTS.get(cs.fontFamily+'|'+cs.fontWeight);if(!f0){st.warn.add(`Teks "${(e.textContent||'').trim().slice(0,24)}" dilewati: font tidak ditemukan — pilih file font (.ttf) di kolom Font`);return}LS=textSegs(e,f0)}
+ else{const d=shapeD(e);if(!d){if(/^(image|foreignobject)$/.test(t))st.warn.add(`<${t}> dilewati (tidak ada padanan vektor)`);return}LS=parseD(d)}
+ const M=CTM(e),sc=Math.hypot(M.a,M.b),S=mapS(LS,M),bb=e.getBBox(),ctr=T(M,bb.x+bb.width/2,bb.y+bb.height/2);
+ let op=PO;for(let n=e;n&&n!==holder;n=n.parentNode)op*=+getComputedStyle(n).opacity;
+ const fl=cs.fill,fo=op*(+cs.fillOpacity),hasF=fl!=='none'&&fo>0&&t!=='line',sk=cs.stroke,so=op*(+cs.strokeOpacity),sw=(parseFloat(cs.strokeWidth)||0)*sc,hasS=sk!=='none'&&sw>0&&so>0;
+ EO=cs.fillRule==='evenodd';
+ let fg=null,pat=null;if(/^url/.test(fl)){const g=holder.querySelector('#'+(fl.match(/#([^"')]+)/)||[])[1]);fg=g&&/gradient/i.test(g.tagName)?g:null;pat=g&&g.tagName==='pattern'?g:null;if(!fg&&!pat)st.warn.add('Fill tak dikenal -> abu-abu')}
+ const solid=hasF&&!fg&&!pat?(/^url/.test(fl)?[128,128,128]:rgb(fl)):null;
+ if(O.fx){const fx=findFx(e);if(fx&&(hasF||hasS)){const fc=solid||(fg?at(stopsOf(fg),.5).c:[0,0,0]);halo(S,fx,fc,hasF,hasS?sw:0,ctr)}}
+ if(hasF){if(pat)patFill(S,e,M,pat,fo);else if(fg)gradFill(S,e,M,fg,fo,ctr);else P(S,mix(solid,fo,ctr))}
+ EO=false;
+ let plk=1;try{const pl=parseFloat(e.getAttribute('pathLength'));if(pl>0)plk=e.getTotalLength()/pl}catch(er){}
+ if(hasS){const cap=cs.strokeLinecap,sgd=/^url/.test(sk)?holder.querySelector('#'+(sk.match(/#([^"')]+)/)||[])[1]):null,parts=dashParts(S,cs.strokeDasharray,parseFloat(cs.strokeDashoffset)||0,sc*plk),ccol=sgd?null:mix(/^url/.test(sk)?[128,128,128]:rgb(sk),so,ctr);
+  for(const part of parts){
+   if(sgd&&/gradient/i.test(sgd.tagName)){for(const sp of subs(part)){const o=outline(sp,sw,cap);if(o)gradFill(o,e,M,sgd,so,ctr)}}
+   else P(part,null,ccol||mix([128,128,128],so,ctr),sw,{butt:0,round:1,square:2}[cap]||0,{miter:0,round:1,bevel:2}[cs.strokeLinejoin]||0)}}}
+function clipSegs(e,cs){const m=(cs.clipPath||'').match(/#([^"')]+)/);if(!m)return null;const cp=holder.querySelector('#'+m[1]);if(!cp)return null;
+ const M=CTM(e);let S=[];cp.querySelectorAll('*').forEach(c=>{const d=shapeD(c);if(d)S=S.concat(mapS(parseD(d),M))});return S.length?S:null}
+function walk(p){for(const e of p.children){const t=e.tagName.toLowerCase();if(SKIP.test(t)){if(t==='mask')st.warn.add('mask diabaikan');continue}
+ const cs=getComputedStyle(e);if(cs.display==='none')continue;
+ const cl=clipSegs(e,cs);if(cl)clipPush(cl);
+ /^(g|a|svg)$/.test(t)?walk(e):shape(e,t,cs);
+ if(cl)clipPop()}}
+function expandUse(root){let u;while((u=root.querySelector('use'))){
+ const id=(u.getAttribute('href')||u.getAttribute('xlink:href')||'').slice(1),tg=id&&root.querySelector('[id="'+id+'"]'),g=document.createElementNS(NS,'g');
+ for(const a of u.attributes)if(!/^(href|xlink:href|x|y|width|height|transform)$/.test(a.name))g.setAttribute(a.name,a.value);
+ g.setAttribute('transform',(u.getAttribute('transform')||'')+` translate(${u.getAttribute('x')||0} ${u.getAttribute('y')||0})`);
+ if(tg){const c=tg.cloneNode(true);c.removeAttribute('id');c.querySelectorAll('[id]').forEach(n=>n.removeAttribute('id'));g.appendChild(c)}
+ u.replaceWith(g)}}
+
+/* ---------- EPS ---------- */
+const PROLOG=`/FC[0 0 0]def /SC[0 0 0]def
+/m{moveto}bind def /l{lineto}bind def /c{curveto}bind def /h{closepath}bind def /W{clip}bind def /n{newpath}bind def
+/Xa{3 array astore/FC exch def}bind def /XA{3 array astore/SC exch def}bind def
+/f{closepath FC aload pop setrgbcolor fill}bind def /F{FC aload pop setrgbcolor fill}bind def
+/s{closepath SC aload pop setrgbcolor stroke}bind def /S{SC aload pop setrgbcolor stroke}bind def
+/b{closepath gsave FC aload pop setrgbcolor fill grestore SC aload pop setrgbcolor stroke}bind def
+/B{gsave FC aload pop setrgbcolor fill grestore SC aload pop setrgbcolor stroke}bind def
+/q{gsave}bind def /Q{grestore}bind def /J{setlinecap}bind def /j{setlinejoin}bind def /w{setlinewidth}bind def /M{setmiterlimit}bind def /d{setdash}bind def
+/Lb{10{pop}repeat}bind def /Ln{pop}bind def /LB{}def`;
+const te=new TextEncoder(),cat=(...a)=>{const o=new Uint8Array(a.reduce((n,x)=>n+x.length,0));let p=0;for(const x of a){o.set(x,p);p+=x.length}return o};
+function getMeta(){
+ const cats=[$('#s1').value,$('#s2').value].map(v=>v.trim()).filter(Boolean),ti=$('#ti').value.trim()||fname,ds=$('#ds').value.trim(),kws=$('#kw').value.split(',').map(s=>s.trim()).filter(Boolean);
+ const xmp=`<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmp:CreatorTool="HTML to EPS Converter" pdf:Keywords="${ent(kws.join(', '))}">
+<dc:format>application/postscript</dc:format>
+<dc:title><rdf:Alt><rdf:li xml:lang="x-default">${ent(ti)}</rdf:li></rdf:Alt></dc:title>
+${ds?`<dc:description><rdf:Alt><rdf:li xml:lang="x-default">${ent(ds)}</rdf:li></rdf:Alt></dc:description>`:''}
+<photoshop:Headline>${ent(ti)}</photoshop:Headline>
+${cats.length?`<photoshop:SupplementalCategories><rdf:Bag>${cats.map(k=>`<rdf:li>${ent(k)}</rdf:li>`).join('')}</rdf:Bag></photoshop:SupplementalCategories>\n`:''}<dc:subject><rdf:Bag>${kws.map(k=>`<rdf:li>${ent(k)}</rdf:li>`).join('')}</rdf:Bag></dc:subject>
+</rdf:Description>
+</rdf:RDF>
+</x:xmpmeta>
+<?xpacket end="w"?>`;
+ return{cats,ti,ds,kws,xmp}}
+/* IPTC-IIM dalam Photoshop IRB (cara ExifTool/Xpiks) */
+function iptcIRB(m){const ds=(r,n,t)=>{const v=typeof t==='string'?te.encode(t):Uint8Array.from(t);return cat(Uint8Array.of(0x1c,r,n,v.length>>8,v.length&255),v)},cl=(t,n)=>[...t].slice(0,n).join('');
+ const P=[ds(1,90,[0x1b,0x25,0x47]),ds(2,0,[0,4]),ds(2,5,cl(m.ti,200)),ds(2,105,cl(m.ti,200))];
+ m.cats.forEach(c=>P.push(ds(2,20,cl(c,32))));m.kws.forEach(k=>P.push(ds(2,25,cl(k,64))));if(m.ds)P.push(ds(2,120,cl(m.ds,2000)));
+ const d=cat(...P),pad=d.length%2?Uint8Array.of(0):new Uint8Array(0);
+ return cat(te.encode('8BIM'),Uint8Array.of(4,4,0,0,d.length>>>24,d.length>>16&255,d.length>>8&255,d.length&255),d,pad)}
+function psBlock(m){const irb=iptcIRB(m),hex=[...irb].map(b=>b.toString(16).padStart(2,'0')).join('');
+ return `%BeginPhotoshop: ${irb.length}\n${hex.match(/.{1,64}/g).map(l=>'% '+l).join('\n')}\n%EndPhotoshop\n`}
+function jpgMeta(u,m){if(u[0]!==0xFF||u[1]!==0xD8)return u;let off=2;if(u[2]===0xFF&&u[3]===0xE0)off=4+(u[4]<<8|u[5]);
+ const seg=(mk,d)=>{const l=d.length+2;return cat(Uint8Array.of(0xFF,mk,l>>8,l&255),d)};
+ const a1=seg(0xE1,cat(te.encode('http://ns.adobe.com/xap/1.0/\0'),te.encode(m.xmp))),a13=seg(0xED,cat(te.encode('Photoshop 3.0\0'),iptcIRB(m)));
+ return cat(u.slice(0,off),a1,a13,u.slice(off))}
+async function convert(){
+ const src=$('#src').value,doc=new DOMParser().parseFromString(src,'text/html'),s0=doc.querySelector('svg'),L=$('#log');
+ if(!s0){L.textContent='Tidak ada elemen <svg> di input.';return}
+ const meta=META;
+ O={steps:+$('#stp').value,fx:$('#fx').checked};st={op:0,fx:0,warn:new Set()};
+ holder=document.createElement('div');holder.style.cssText='position:absolute;left:-99999px;top:0';document.body.appendChild(holder);
+ svg=document.importNode(s0,true);const vb=(svg.getAttribute('viewBox')||'').split(/[\s,]+/).map(Number);
+ W=parseFloat(svg.getAttribute('width'))||vb[2]||800;H=parseFloat(svg.getAttribute('height'))||vb[3]||600;
+ if(!svg.getAttribute('viewBox'))svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ K=(+$('#ow').value||4000)/W;svg.setAttribute('width',W);svg.setAttribute('height',H);svg.removeAttribute('style');holder.appendChild(svg);expandUse(svg);
+ lastSvg=new XMLSerializer().serializeToString(s0);
+ const cv=$('#cv');cv.width=W;cv.height=H;ctx=cv.getContext('2d',{willReadFrequently:true});ctx.clearRect(0,0,W,H);
+ out=[];svgOut=[];cid=0;PM=null;PO=1;const t0=performance.now();
+ try{for(const tx of svg.querySelectorAll('text'))await fontFor(getComputedStyle(tx))}catch(er){}
+ try{walk(svg)}catch(err){L.textContent='Gagal: '+err.message;holder.remove();return}
+ holder.remove();
+ fname=($('#nm').value||meta.filename_base||'artwork').replace(/[^\w\-]+/g,'_');
+ const{cats,ti,ds,kws,xmp}=getMeta(),dt=new Date(),useX=$('#xm').checked;
+ const kwc=useX&&kws.length?`%%Keywords: ${kws.join(', ').replace(/[^\x20-\x7e]/g,'')}\n`:'';
+ let prev='';const pk=+$('#pv').value||0;
+ if(pk>0){const sc=Math.sqrt(pk*1000/(W*H)),pw=Math.max(8,Math.round(W*sc)),ph=Math.max(8,Math.round(H*sc)),c2=document.createElement('canvas');c2.width=pw;c2.height=ph;
+  const x2=c2.getContext('2d');x2.fillStyle='#fff';x2.fillRect(0,0,pw,ph);x2.drawImage($('#cv'),0,0,pw,ph);
+  const dd=x2.getImageData(0,0,pw,ph).data,ln=[];
+  for(let y=0;y<ph;y++){let h='';for(let x=0;x<pw;x++){const i=(y*pw+x)*4;h+=(((dd[i]*299+dd[i+1]*587+dd[i+2]*114)/1000)|0).toString(16).padStart(2,'0')}
+   for(let i=0;i<h.length;i+=128)ln.push('% '+h.slice(i,i+128))}
+  prev=`%%BeginPreview: ${pw} ${ph} 8 ${ln.length}\n${ln.join('\n')}\n%%EndPreview\n`}
+ eps=`%!PS-Adobe-3.0 EPSF-3.0
+%%Creator: HTML to EPS Converter
+%%Title: (${ti.replace(/[()\\]/g,'').replace(/[^\x20-\x7e]/g,'')})
+%%CreationDate: (${dt.toLocaleDateString('en-US')}) (${dt.toLocaleTimeString('en-US')})
+%%BoundingBox: 0 0 ${Math.ceil(W*K)} ${Math.ceil(H*K)}
+%%HiResBoundingBox: 0 0 ${f(W*K)} ${f(H*K)}
+%%LanguageLevel: 2
+${useX?'%ADO_ContainsXMP: MainFirst\n':''}${kwc}%%EndComments
+${prev}${useX?'(\n'+xmp+'\n) pop\n':''}%%BeginProlog
+%%EndProlog
+%%BeginSetup
+${useX?psBlock({ti,ds,kws,cats}):''}%%EndSetup
+0 setlinecap 0 setlinejoin 4 setmiterlimit
+${out.join('\n')}
+showpage
+%%Trailer
+%%EOF
+`;
+ svgText=`<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${f(W*K)}" height="${f(H*K)}" viewBox="0 0 ${f(W*K)} ${f(H*K)}"><title>${ent(ti)}</title>\n${svgOut.join('\n')}\n</svg>`;
+ $('#orig').innerHTML='';$('#orig').appendChild(document.importNode(s0,true));
+ const np=svgOut.filter(x=>x[1]==='p').length,ms=Math.round(performance.now()-t0);
+ L.innerHTML=`<span class="ok">✔ Selesai</span> — ${fname}.eps · ${(eps.length/1024).toFixed(0)} KB · ${f(W*K)}×${f(H*K)} px (asli ${f(W)}×${f(H)}, skala ×${f(K)}) · ${np} path · ${ms} ms\n`+
+ `Warna dihitung ulang dari opacity: ${st.op} · elemen dengan shadow/glow vektor: ${st.fx}\n`+
+ (useX?`Metadata tersemat: judul ${ti.length} karakter, ${kws.length} keyword`+(ti.length>200?' ⚠ judul >200 karakter':'')+(kws.length>49?' ⚠ keyword >49 (batas Adobe Stock)':'')+(ds.length>200?` ⚠ deskripsi ${ds.length} karakter (batas Shutterstock 200 — kemungkinan tidak terbaca)`:'')+'\n':'Metadata tidak disematkan\n')+
+ (st.warn.size?'\nPeringatan:\n- '+[...st.warn].join('\n- '):'\nTidak ada peringatan.')+
+ `\n\nCatatan: EPS tidak mendukung transparansi/filter, jadi opacity, shadow, dan glow "dibakar" jadi warna solid + lapisan vektor bertingkat. Bandingkan panel HASIL dengan ASLI. File ini EPS PostScript standar: buka di Illustrator lalu File > Save As > EPS > versi Illustrator 10 supaya berlabel resmi EPS 10. Kalau EPS tetap gagal dibuka, pakai SVG cadangan.`;
+ ['dl','dls','css','cad','dj'].forEach(i=>$('#'+i).disabled=false)}
+let META={},lastSvg='';
+const ent=s=>String(s).replace(/[&<>"'()\\]|[^\x20-\x7e]/gu,c=>`&#${c.codePointAt(0)};`);
+function readMeta(){const v=$('#src').value;META={};
+ const m=v.match(/METADATA\s*(\{[\s\S]*?\})\s*(?:METADATA\s*)?-->/)||v.match(/<!--\s*(\{[\s\S]*?\})\s*-->/);
+ try{if(m)META=JSON.parse(m[1])}catch(e){}
+ $('#ti').value=META.title||'';$('#ds').value=META.description||'';
+
+ $('#s1').value=META.category_shutterstock||'';$('#s2').value=META.category_shutterstock_secondary||'';$('#ad').value=META.category_adobe||'';
+ $('#kw').value=(Array.isArray(META.keywords)?META.keywords:String(META.keywords||'').split(',')).map(s=>String(s).trim()).filter(Boolean).join(', ')}
+$('#src').addEventListener('input',readMeta);
+$('#go').onclick=convert;
+$('#ff').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{userFont=parseTTF(await f.arrayBuffer());FONTS.clear();$('#log').textContent='Font dimuat: '+f.name}catch(er){userFont=null;$('#log').textContent='Font tidak bisa dibaca: '+er.message}};
+$('#dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([eps],{type:'application/postscript'}));a.download=fname+'.eps';a.click()};
+const dlb=(b,n)=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click()};
+const qc=v=>'"'+String(v).replace(/"/g,'""')+'"';
+function csv(k){const fn=fname+'.eps',kw=$('#kw').value.split(',').map(x=>x.trim()).filter(Boolean).join(','),ti=$('#ti').value.trim(),ds=$('#ds').value.trim();
+ const r=k==='ss'?['Filename,Description,Keywords,Categories,Editorial,Mature content,illustration',[fn,ds,kw,[$('#s1').value,$('#s2').value].map(v=>v.trim()).filter(Boolean).join(','),'no','no','yes'].map(qc).join(',')]
+  :['Filename,Title,Keywords,Category,Releases',[fn,ti,kw,$('#ad').value,''].map(qc).join(',')];
+ dlb(new Blob([r.join('\r\n')+'\r\n'],{type:'text/csv'}),fname+(k==='ss'?'_shutterstock':'_adobestock')+'.csv')}
+$('#css').onclick=()=>csv('ss');$('#cad').onclick=()=>csv('ad');
+$('#dj').onclick=()=>{const jw=Math.round(+$('#jw').value||6000),jh=Math.round(jw*H/W),b=$('#dj');b.disabled=true;b.textContent='Merender…';
+ const d=new DOMParser().parseFromString(lastSvg,'image/svg+xml').documentElement;d.setAttribute('width',jw);d.setAttribute('height',jh);d.removeAttribute('style');if(!d.getAttribute('viewBox'))d.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(d)],{type:'image/svg+xml;charset=utf-8'})),im=new Image(),done=()=>{b.disabled=false;b.textContent='Unduh JPG';URL.revokeObjectURL(url)};
+ im.onload=()=>{const c=document.createElement('canvas');c.width=jw;c.height=jh;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,jw,jh);x.drawImage(im,0,0,jw,jh);c.toBlob(bl=>bl.arrayBuffer().then(ab=>{dlb(new Blob([jpgMeta(new Uint8Array(ab),getMeta())],{type:'image/jpeg'}),`${fname}.jpg`);done()}),'image/jpeg',.95)};
+ im.onerror=()=>{alert('Gagal merender JPG dari SVG.');done()};im.src=url};
+$('#dls').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([svgText],{type:'image/svg+xml'}));a.download=fname+'.svg';a.click()};
+$('#file').onchange=e=>{const r=new FileReader();r.onload=()=>{$('#src').value=r.result;readMeta()};if(e.target.files[0])r.readAsText(e.target.files[0])};
+</script></body></html>
